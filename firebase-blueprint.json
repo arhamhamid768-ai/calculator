@@ -1,0 +1,60 @@
+{
+  "entities": {
+    "CalculationEntry": {
+      "title": "Calculation Entry",
+      "description": "A single evaluated calculator expression and result stored in a user's calculation tape.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this calculation.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "expression": {
+          "type": "string",
+          "description": "Mathematical expression string that was evaluated.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "result": {
+          "type": "string",
+          "description": "Formatted display string of the evaluation result.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "rawValue": {
+          "type": "number",
+          "description": "Numeric value of the evaluated result."
+        },
+        "angleUnit": {
+          "type": "string",
+          "enum": ["DEG", "RAD"],
+          "description": "Angle mode active when the expression was evaluated."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the calculation was saved."
+        }
+      },
+      "required": [
+        "ownerId",
+        "expression",
+        "result",
+        "rawValue",
+        "angleUnit",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/calculations/{calculationId}": {
+      "schema": {
+        "$ref": "#/entities/CalculationEntry"
+      },
+      "description": "Stores each signed-in user's saved calculation history entries."
+    }
+  }
+}

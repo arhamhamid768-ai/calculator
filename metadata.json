@@ -1,0 +1,6 @@
+{
+  "name": "Precision Calculator",
+  "description": "A standard and scientific calculator built with JavaScript and Bootstrap 5, featuring expression parsing, memory registers, keyboard shortcuts, and calculation history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
