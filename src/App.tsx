@@ -2,44 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
-  Cloud,
   Copy,
   Delete,
-  LogIn,
-  LogOut,
   Moon,
   RotateCcw,
   Sun,
   Trash2,
   X,
 } from 'lucide-react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  type Timestamp,
-  writeBatch,
-} from 'firebase/firestore';
 import {
   cleanFloatingPoint,
   evaluateExpression,
   formatNumber,
 } from './calculatorEngine.js';
-import {
-  auth,
-  db,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
-  testFirestoreConnection,
-} from './firebase.ts';
 
 interface HistoryEntry {
   id: string;
@@ -89,18 +64,9 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() =>
     loadJson<ThemeMode>(STORAGE_KEYS.THEME, 'light')
   );
-  const [localHistory, setLocalHistory] = useState<HistoryEntry[]>(() =>
+  const [history, setHistory] = useState<HistoryEntry[]>(() =>
     loadJson<HistoryEntry[]>(STORAGE_KEYS.HISTORY, [])
   );
-  const [cloudHistory, setCloudHistory] = useState<HistoryEntry[]>([]);
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState<boolean>(false);
-  const [authLoading, setAuthLoading] = useState<boolean>(false);
-  const [cloudLoading, setCloudLoading] = useState<boolean>(false);
-  const [cloudError, setCloudError] = useState<string | null>(null);
-  const [firestoreNotice, setFirestoreNotice] = useState<string | null>(null);
-
-  const history = user ? cloudHistory : localHistory;
 
   const displayScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -137,95 +103,11 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(localHistory));
+      localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(history));
     } catch {
       // ignore
     }
-  }, [localHistory]);
-
-  // Verify Firestore service reachability on mount
-  useEffect(() => {
-    let active = true;
-    void testFirestoreConnection().then((status) => {
-      if (active && !status.reachable && status.reason) {
-        setFirestoreNotice(status.reason);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // Firebase Auth readiness subscription
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-      setCloudError(null);
-      if (!nextUser) {
-        setCloudHistory([]);
-        setCloudLoading(false);
-      }
-    });
-    return unsubscribe;
-  }, []);
-
-  // Firestore real-time subscription for signed-in user's calculation tape
-  useEffect(() => {
-    if (!authReady || !user) return;
-    const uid = user.uid;
-    const collectionPath = `users/${uid}/calculations`;
-    setCloudLoading(true);
-    setCloudError(null);
-
-    const calculationsQuery = query(
-      collection(db, 'users', uid, 'calculations'),
-      orderBy('createdAt', 'desc'),
-      limit(50)
-    );
-
-    const unsubscribe = onSnapshot(
-      calculationsQuery,
-      (snapshot) => {
-        const items: HistoryEntry[] = snapshot.docs.map((docSnap) => {
-          const data = docSnap.data() as {
-            expression?: string;
-            result?: string;
-            rawValue?: number;
-            angleUnit?: 'DEG' | 'RAD';
-            createdAt?: Timestamp | null;
-          };
-          const createdDate = data.createdAt?.toDate ? data.createdAt.toDate() : new Date();
-          return {
-            id: docSnap.id,
-            expression: String(data.expression ?? ''),
-            result: String(data.result ?? '0'),
-            rawValue: typeof data.rawValue === 'number' ? data.rawValue : 0,
-            angleUnit: data.angleUnit === 'RAD' ? 'RAD' : 'DEG',
-            timestamp: createdDate.toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            }),
-          };
-        });
-        setCloudHistory(items);
-        setCloudLoading(false);
-      },
-      (error) => {
-        setCloudLoading(false);
-        setCloudError(
-          'Unable to sync calculation tape from Firestore. Check your security rules or connection.'
-        );
-        try {
-          handleFirestoreError(error, OperationType.LIST, collectionPath);
-        } catch {
-          // Structured error already logged by handleFirestoreError
-        }
-      }
-    );
-
-    return unsubscribe;
-  }, [authReady, user]);
+  }, [history]);
 
   // Keep readout scrolled to the right when typing long expressions
   useEffect(() => {
@@ -381,7 +263,7 @@ export default function App() {
   }, [justEvaluated]);
 
   const recordCalculation = useCallback(
-    async (
+    (
       exprText: string,
       formattedResult: string,
       numericValue: number,
@@ -391,32 +273,7 @@ export default function App() {
       const safeResult = formattedResult.trim().slice(0, 100);
       if (!safeExpr || !safeResult || !Number.isFinite(numericValue)) return;
 
-      if (user) {
-        const collectionPath = `users/${user.uid}/calculations`;
-        try {
-          await addDoc(collection(db, 'users', user.uid, 'calculations'), {
-            ownerId: user.uid,
-            expression: safeExpr,
-            result: safeResult,
-            rawValue: numericValue,
-            angleUnit: unit,
-            createdAt: serverTimestamp(),
-          });
-          setCloudError(null);
-        } catch (error) {
-          setCloudError(
-            'Could not save calculation to Firestore. Verify Firestore is enabled and rules allow writes.'
-          );
-          try {
-            handleFirestoreError(error, OperationType.CREATE, collectionPath);
-          } catch {
-            // Logged by handleFirestoreError
-          }
-        }
-        return;
-      }
-
-      setLocalHistory((prev) => [
+      setHistory((prev) => [
         {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           expression: safeExpr,
@@ -431,85 +288,15 @@ export default function App() {
         ...prev.slice(0, 49),
       ]);
     },
-    [user]
+    []
   );
 
-  const handleDeleteEntry = useCallback(
-    async (entryId: string) => {
-      if (user) {
-        const docPath = `users/${user.uid}/calculations/${entryId}`;
-        try {
-          await deleteDoc(doc(db, 'users', user.uid, 'calculations', entryId));
-          setCloudError(null);
-        } catch (error) {
-          setCloudError('Could not delete entry from Firestore.');
-          try {
-            handleFirestoreError(error, OperationType.DELETE, docPath);
-          } catch {
-            // Logged by handleFirestoreError
-          }
-        }
-        return;
-      }
-      setLocalHistory((prev) => prev.filter((item) => item.id !== entryId));
-    },
-    [user]
-  );
-
-  const handleClearHistory = useCallback(async () => {
-    if (user) {
-      if (cloudHistory.length === 0) return;
-      const collectionPath = `users/${user.uid}/calculations`;
-      try {
-        const batch = writeBatch(db);
-        cloudHistory.forEach((entry) => {
-          batch.delete(doc(db, 'users', user.uid, 'calculations', entry.id));
-        });
-        await batch.commit();
-        setCloudError(null);
-      } catch (error) {
-        setCloudError('Could not clear calculation tape in Firestore.');
-        try {
-          handleFirestoreError(error, OperationType.DELETE, collectionPath);
-        } catch {
-          // Logged by handleFirestoreError
-        }
-      }
-      return;
-    }
-    setLocalHistory([]);
-  }, [user, cloudHistory]);
-
-  const handleSignIn = useCallback(async () => {
-    setAuthLoading(true);
-    setCloudError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (error) {
-      const code = (error as { code?: string })?.code ?? '';
-      if (code === 'auth/operation-not-allowed') {
-        setCloudError(
-          'Enable Google Sign-In under Authentication -> Sign-in method in Firebase Console.'
-        );
-      } else if (code === 'auth/unauthorized-domain') {
-        setCloudError(
-          `Add "${window.location.hostname}" to Authorized Domains in Firebase Authentication settings.`
-        );
-      } else if (code !== 'auth/popup-closed-by-user') {
-        setCloudError('Google Sign-In failed. Check your Firebase Authentication configuration.');
-      }
-    } finally {
-      setAuthLoading(false);
-    }
+  const handleDeleteEntry = useCallback((entryId: string) => {
+    setHistory((prev) => prev.filter((item) => item.id !== entryId));
   }, []);
 
-  const handleSignOut = useCallback(async () => {
-    setCloudError(null);
-    try {
-      await signOut(auth);
-    } catch {
-      setCloudError('Could not sign out cleanly.');
-    }
+  const handleClearHistory = useCallback(() => {
+    setHistory([]);
   }, []);
 
   const handleReciprocal = useCallback(() => {
@@ -1197,15 +984,14 @@ export default function App() {
                 <div>
                   <h1 className="h6 fw-semibold mb-1">Calculation Tape</h1>
                   <div className="small" style={{ color: 'var(--calc-muted)' }}>
-                    {history.length} {history.length === 1 ? 'entry' : 'entries'} ·{' '}
-                    {user ? 'Synced to Firestore' : 'Saved locally'}
+                    {history.length} {history.length === 1 ? 'entry' : 'entries'} · Click any item to recall
                   </div>
                 </div>
 
                 <button
                   type="button"
                   disabled={history.length === 0}
-                  onClick={() => void handleClearHistory()}
+                  onClick={handleClearHistory}
                   className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1 text-nowrap"
                 >
                   <Trash2 size={14} />
@@ -1213,72 +999,7 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Firestore Sync / Auth Bar */}
-              <div
-                className="d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 border-bottom"
-                style={{ borderColor: 'var(--calc-border)' }}
-              >
-                {user ? (
-                  <>
-                    <div className="d-inline-flex align-items-center gap-2 small text-truncate" style={{ maxWidth: '230px' }}>
-                      <Cloud size={14} className="text-success flex-shrink-0" />
-                      <span className="text-truncate" title={user.email ?? user.uid}>
-                        {user.displayName || user.email || 'Signed in'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleSignOut()}
-                      className="btn btn-link btn-sm p-0 text-decoration-none d-inline-flex align-items-center gap-1 small text-nowrap"
-                      style={{ color: 'var(--calc-muted)' }}
-                    >
-                      <LogOut size={13} />
-                      <span>Sign Out</span>
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <span className="small d-inline-flex align-items-center gap-1" style={{ color: 'var(--calc-muted)' }}>
-                      <Cloud size={14} />
-                      <span>Firestore Cloud Sync</span>
-                    </span>
-                    <button
-                      type="button"
-                      disabled={!authReady || authLoading}
-                      onClick={() => void handleSignIn()}
-                      className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1 px-2.5 py-1 text-nowrap"
-                    >
-                      <LogIn size={13} />
-                      <span>{authLoading ? 'Signing in...' : 'Sign in with Google'}</span>
-                    </button>
-                  </>
-                )}
-              </div>
-
-              {cloudError && (
-                <div className="alert alert-danger d-flex align-items-start gap-2 small py-2 px-3 mt-2 mb-0" role="alert">
-                  <AlertCircle size={15} className="flex-shrink-0 mt-1" />
-                  <span>{cloudError}</span>
-                </div>
-              )}
-
-              {!cloudError && firestoreNotice && (
-                <div className="alert alert-warning d-flex align-items-start gap-2 small py-2 px-3 mt-2 mb-0" role="status">
-                  <AlertCircle size={15} className="flex-shrink-0 mt-1" />
-                  <span>{firestoreNotice}</span>
-                </div>
-              )}
-
-              {cloudLoading && history.length === 0 ? (
-                <div className="py-4">
-                  <div className="placeholder-glow d-flex flex-column gap-3">
-                    <span className="placeholder col-8 rounded" style={{ height: '18px' }} />
-                    <span className="placeholder col-5 rounded align-self-end" style={{ height: '24px' }} />
-                    <span className="placeholder col-7 rounded" style={{ height: '18px' }} />
-                    <span className="placeholder col-4 rounded align-self-end" style={{ height: '24px' }} />
-                  </div>
-                </div>
-              ) : history.length === 0 ? (
+              {history.length === 0 ? (
                 <div className="flex-grow-1 d-flex flex-column align-items-center justify-content-center text-center py-5 px-3">
                   <RotateCcw size={28} className="mb-3" style={{ color: 'var(--calc-muted)' }} />
                   <h2 className="h6 fw-semibold mb-2">No calculations recorded yet</h2>
